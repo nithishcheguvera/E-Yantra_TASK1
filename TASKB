@@ -1,0 +1,113 @@
+#include <Arduino.h>
+
+const uint8_t PIN_CS = 10;
+const uint8_t PIN_DATAOUT = 11;
+const uint8_t PIN_ADDRESS = 12;
+const uint8_t PIN_CLOCK = 13;
+
+const uint16_t BLACK_LEVEL = 150;
+const uint16_t LINE_THRESHOLD = 200;
+const unsigned long PERIOD_MS = 50;
+
+const uint8_t NUM_SENSORS = 5;
+uint16_t raw[NUM_SENSORS];
+
+unsigned long nextReport = 0;
+
+uint16_t tlcTransfer(uint8_t nextChannel) {
+  uint16_t value = 0;
+  digitalWrite(PIN_CS, LOW);
+  for (uint8_t i = 0; i < 10; i ++) {
+
+  uint8_t addrBit = 0;
+  if (i < 4) {
+    addrBit = (nextChannel >> (3 - i )) & 0x01;
+  }
+  digitalWrite(PIN_ADDRESS, addrBit ? HIGH : LOW);
+
+  value = (value << 1) | (digitalRead(PIN_DATAOUT) ? 1 : 0);
+
+  digitalWrite(PIN_CLOCK, HIGH);
+  digitalWrite(PIN_CLOCK, LOW);
+}
+
+for (uint8_t i = 0; i < 2; i++) {
+  digitalWrite(PIN_CLOCK, HIGH);
+  digitalWrite(PIN_CLOCK, LOW);
+}
+
+ digitalWrite(PIN_ADDRESS, LOW);
+ digitalWrite(PIN_CS, HIGH);
+ delayMicroseconds(25);
+
+ return value & 0x03FF;
+}
+
+void readSensors() {
+  tlcTransfer(0);
+  for (uint8_t ch = 1; ch < NUM_SENSORS; ch++) {
+    raw[ch - 1] = tlcTransfer(ch);
+  }
+  raw[NUM_SENSORS - 1] = tlcTransfer(0);
+}
+
+uint8_t findPair() {
+  uint32_t weightedSum = 0;
+  uint32_t total = 0;
+  uint16_t strongest = 0;
+
+  for (uint8_t i = 0; i < NUM_SENSORS; i++) {
+    uint16_t v = (raw[i] > BLACK_LEVEL) ? (raw[i] - BLACK_LEVEL) : 0;
+    if (v > strongest) strongest = v;
+    weightedSum += (uint32_t)v * (uint32_t)(i * 1000UL);
+    total += v;
+  }
+
+  if (strongest < LINE_THRESHOLD || total == 0) {
+    return 0;
+  }
+
+  uint32_t position = weightedSum / total;
+
+  uint8_t pair = (uint8_t)(position / 1000) + 1;
+  if (pair > 4) pair = 4;
+  return pair;
+}
+
+void printReport(unsigned long t, uint8_t pair) {
+  Serial.print(t);
+  Serial.print(',');
+  if (pair == 0) {
+    Serial.println('0');
+  } else {
+    Serial.print(pair);
+    Serial.print('-');
+    Serial.println(pair + 1);
+  }
+}
+
+  void setup() {
+    pinMode(PIN_CS, OUTPUT);
+    pinMode(PIN_DATAOUT, INPUT);
+    pinMode(PIN_ADDRESS, OUTPUT);
+    pinMode(PIN_CLOCK, OUTPUT);
+
+    digitalWrite(PIN_CS, HIGH);
+    digitalWrite(PIN_CLOCK, LOW);
+    digitalWrite(PIN_ADDRESS, LOW);
+
+    Serial.begin(115200);
+    Serial.println("millis,pair");
+
+    readSensors();
+    nextReport = millis();
+  }
+
+  void loop() {
+    unsigned long now = millis();
+    if ((long)(now - nextReport) >= 0) {
+      nextReport += PERIOD_MS;
+      readSensors();
+      printReport(now, findPair());
+    }
+  }
